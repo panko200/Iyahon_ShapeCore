@@ -4,6 +4,7 @@ using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.IO;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,7 +17,6 @@ using YukkuriMovieMaker.Controls;
 using YukkuriMovieMaker.Exo;
 using YukkuriMovieMaker.Player.Video;
 using YukkuriMovieMaker.Plugin.Effects;
-using System.IO;
 
 namespace Iyahon_ShapeCore
 {
@@ -27,47 +27,57 @@ namespace Iyahon_ShapeCore
     {
         static ShapeExtractEffect()
         {
-            LoadNativeLibrary();
+            RegisterSkiaNativeResolver();
         }
 
-        private static void LoadNativeLibrary()
+        private static bool _isResolverRegistered = false;
+
+        private static void RegisterSkiaNativeResolver()
         {
+            if (_isResolverRegistered) return;
+            _isResolverRegistered = true;
+
             try
             {
-                var pluginDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                if (string.IsNullOrEmpty(pluginDir)) return;
-
-                // 実行環境のアーキテクチャを取得 (x64 / x86 / ARM64)
-                string arch = RuntimeInformation.ProcessArchitecture switch
+                NativeLibrary.SetDllImportResolver(typeof(SKObject).Assembly, (libraryName, assembly, searchPath) =>
                 {
-                    Architecture.X64 => "win-x64",
-                    Architecture.X86 => "win-x86",
-                    Architecture.Arm64 => "win-arm64",
-                    _ => "win-x64"
-                };
+                    if (libraryName == "libSkiaSharp")
+                    {
+                        var pluginDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+                        if (!string.IsNullOrEmpty(pluginDir))
+                        {
+                            string arch = RuntimeInformation.ProcessArchitecture switch
+                            {
+                                Architecture.X64 => "win-x64",
+                                Architecture.X86 => "win-x86",
+                                Architecture.Arm64 => "win-arm64",
+                                _ => "win-x64"
+                            };
 
-                // runtimesフォルダから正しいアーキテクチャのDLLパスを指定
-                string dllPath = Path.Combine(pluginDir, "runtimes", arch, "native", "libSkiaSharp.dll");
+                            string dllPath = Path.Combine(pluginDir, "runtimes", arch, "native", "libSkiaSharp.dll");
+                            if (File.Exists(dllPath) && NativeLibrary.TryLoad(dllPath, out IntPtr handle))
+                            {
+                                return handle;
+                            }
 
-                if (File.Exists(dllPath))
-                {
-                    NativeLibrary.Load(dllPath);
-                }
-                else
-                {
-                    // 以前のバージョンのように直下にある場合のフォールバック
-                    string directPath = Path.Combine(pluginDir, "libSkiaSharp.dll");
-                    if (File.Exists(directPath)) NativeLibrary.Load(directPath);
-                }
+                            string directPath = Path.Combine(pluginDir, "libSkiaSharp.dll");
+                            if (File.Exists(directPath) && NativeLibrary.TryLoad(directPath, out IntPtr handleDirect))
+                            {
+                                return handleDirect;
+                            }
+                        }
+                    }
+                    return IntPtr.Zero;
+                });
             }
             catch
             {
-                // ロードに失敗した場合は無視してSkiaSharp標準の機構に任せる
+                // 無視
             }
         }
 
-        public override string Label => "ISH 1. シェイプ抽出"; 
-        
+        public override string Label => "ISH 1. シェイプ抽出";
+
         [Display(GroupName = "解析設定", Name = "抽出モード")]
         [EnumComboBox]
         public TraceTarget TraceTarget { get => _traceTarget; set => Set(ref _traceTarget, value); }
@@ -75,12 +85,12 @@ namespace Iyahon_ShapeCore
 
         [Display(GroupName = "解析設定", Name = "閾値")]
         [AnimationSlider("F1", "", 0, 255)]
-        public Animation AlphaThreshold { get; } = new Animation(10f, 0f, 255f); 
-        
+        public Animation AlphaThreshold { get; } = new Animation(10f, 0f, 255f);
+
         [Display(GroupName = "頂点削減", Name = "単純化")]
         [AnimationSlider("F3", "", 0.0f, 0.2f)]
-        public Animation Simplification { get; } = new Animation(0.0f, 0.0f, 0.5f); 
-        
+        public Animation Simplification { get; } = new Animation(0.0f, 0.0f, 0.5f);
+
         [Display(GroupName = "頂点削減", Name = "角の許容角度")]
         [AnimationSlider("F0", "°", 0, 90)]
         public Animation CornerThreshold { get; } = new Animation(0, 0, 90);
@@ -89,7 +99,6 @@ namespace Iyahon_ShapeCore
         public override IVideoEffectProcessor CreateVideoEffect(IGraphicsDevicesAndContext devices) => new ShapeExtractProcessor(devices, this);
         protected override IEnumerable<IAnimatable> GetAnimatables() => [AlphaThreshold, Simplification, CornerThreshold];
     }
-
     internal class ShapeExtractProcessor : IVideoEffectProcessor
     {
         private readonly IGraphicsDevicesAndContext _devices;

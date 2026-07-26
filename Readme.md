@@ -43,6 +43,9 @@ v0.1.0
 v0.1.1  
 安定性向上
 
+v0.1.2  
+安定性向上2
+
 ## ISH系統のその他のエフェクト
 
 ISHコア[1.][3.] : https://github.com/panko200/Iyahon_ShapeCore
